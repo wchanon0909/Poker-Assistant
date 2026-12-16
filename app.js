@@ -1,3 +1,4 @@
+import { timer } from './timer.js';
 import { ranks, suits, hands, validateCards, best, why } from './poker.js';
 import { known, fmt, btn, esc, face, mini, guide, show } from './view.js';
 
@@ -719,17 +720,6 @@ const patch = async (data) => {
   }, {applyLocally:false});
   if (!result.committed) throw Error('ข้อมูลโต๊ะเปลี่ยนแล้ว กรุณาลองใหม่');
 };
-function timer(bb, minutes) {
-  return {
-    bb,
-    level: 1,
-    sec: minutes * 60,
-    running: true,
-    since: api.serverTimestamp(),
-    spent: 0,
-    base: 0,
-  };
-}
 async function submit(formId) {
   switch (formId) {
     case 'create': {
@@ -739,7 +729,7 @@ async function submit(formId) {
         round: 1,
         version: 0,
         board: blank,
-        ...timer(+$('#bb').value, +$('#minutes').value),
+        ...timer(+$('#bb').value, +$('#minutes').value, api.serverTimestamp()),
       });
       store('last', { id, title: 'Dealer', hand: 1 });
       go(id);
@@ -754,7 +744,7 @@ async function submit(formId) {
       return;
     }
     case 'config':
-      await patch(timer(+$('#bb').value, +$('#minutes').value));
+      await patch(timer(+$('#bb').value, +$('#minutes').value, api.serverTimestamp()));
       dismiss();
       return;
     case 'next': {
