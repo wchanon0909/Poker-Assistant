@@ -28,7 +28,14 @@ for (let m = 1; m < 8192; m++) {
   for (let i = 4; i < 13; i++) if (((m >> (i - 4)) & 31) === 31) str[m] = i;
 }
 const unit = 1048576;
+function validateCards(cards, min = 0, max = 7) {
+  if (!Array.isArray(cards) || cards.length < min || cards.length > max || cards.some(x => !Number.isInteger(x) || x < 0 || x > 51) || new Set(cards).size !== cards.length) throw new Error('Invalid or duplicate cards');
+}
 function score(cards) {
+  validateCards(cards, 5, 7);
+  return scoreUnchecked(cards);
+}
+function scoreUnchecked(cards) {
   let a = 0,
     b = 0,
     c = 0,
@@ -79,6 +86,9 @@ function flushMask(v) {
   return n ? v : 0;
 }
 function calculate(hole, board) {
+  validateCards(hole, 2, 2);
+  validateCards(board, 0, 5);
+  validateCards(hole.concat(board));
   const own = hole.concat(board),
     pool = deck.filter((v) => !own.includes(v)),
     n = pool.length;
@@ -94,7 +104,7 @@ function calculate(hole, board) {
   let total = 0;
   function run(pos, start) {
     if (pos === 7) {
-      count[Math.floor(score(own) / unit)]++;
+      count[Math.floor(scoreUnchecked(own) / unit)]++;
       total++;
       return;
     }
@@ -122,6 +132,7 @@ const examples = guideExamples.map(([r, s]) =>
   [...r].map((v, i) => '23456789TJQKA'.indexOf(v) + 13 * 'shcd'.indexOf(s[i])),
 );
 function best(cards) {
+  validateCards(cards, 7, 7);
   const value = score(cards),
     cat = Math.floor(value / unit);
   for (let i = 0; i < 6; i++)
@@ -130,7 +141,7 @@ function best(cards) {
       if (score(five) !== value) continue;
       const freq = Array(13).fill(0);
       for (const x of five) freq[x % 13]++;
-      const wheel = (cat === 8 || cat === 4) && freq[12] && freq[3];
+      const wheel = (cat === 8 || cat === 4) && freq[12] && freq[0] && freq[1] && freq[2] && freq[3];
       const weight = (x) => (wheel && x % 13 === 12 ? -1 : x % 13);
       five.sort((a, b) => freq[b % 13] - freq[a % 13] || weight(b) - weight(a));
       return { value, cat, five };
@@ -164,4 +175,4 @@ function why(first, second) {
   );
 }
 
-export { ranks, suits, hands, calculate, score, examples, guideExamples, best, why };
+export { validateCards, ranks, suits, hands, calculate, score, examples, guideExamples, best, why };

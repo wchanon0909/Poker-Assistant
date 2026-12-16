@@ -1,4 +1,5 @@
-import { ranks, suits, hands, calculate, best, why } from './poker.js';
+import { timer } from './timer.js';
+import { ranks, suits, hands, validateCards, best, why } from './poker.js';
 import { known, fmt, btn, esc, face, mini, guide, show } from './view.js';
 
 const $ = (s) => document.querySelector(s),
@@ -8,7 +9,12 @@ const $ = (s) => document.querySelector(s),
 const blank = '----------',
   slots = ['Flop', 'Flop', 'Flop', 'Turn', 'River'];
 const pairs = (cards) => cards.map((x) => (x == null ? '--' : String(x).padStart(2, '0'))).join('');
-const unpack = (s) => s.match(/../g).map((x) => (x === '--' ? null : Number(x)));
+const unpack = (s) => {
+  if (typeof s !== 'string' || !/^(?:--|[0-4][0-9]|5[01])+$/.test(s)) throw Error('ข้อมูลไพ่ไม่ถูกต้อง');
+  const cards = s.match(/../g).map(x => x === '--' ? null : Number(x));
+  validateCards(cards.filter(x => x != null));
+  return cards;
+};
 const random = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (v) => v.toString(16).padStart(2, '0')).join(
     '',
@@ -62,6 +68,7 @@ let api,
   cache = {},
   calcTask,
   toastTask;
+let worker, job = 0;
 let waiting = false,
   tabId = random(),
   viewerReady = false;
@@ -210,6 +217,8 @@ function memo() {
   store('hole.' + roomId, { uid, round: r.round, cards: hole, hide });
 }
 async function savePlayer(cards, opts = {}) {
+  validateCards(known(cards), 0, 2);
+  if (!opts.fold) validateCards(known(cards).concat(known(board())));
   const p = { ...me, ...opts, round: r.round, ready: known(cards).length === 2 };
   if (p.fold) {
     p.ready = false;
@@ -430,6 +439,8 @@ function player() {
 function render() {
   if (frozen || (!owner && !me)) return;
   clearTimeout(calcTask);
+  const request = ++job;
+  if (worker) { worker.terminate(); worker = null; }
   table.innerHTML = banner() + '<div class="rr-body">' + (owner ? dealer() : player()) + '</div>';
   tick();
   refreshList();
@@ -437,8 +448,19 @@ function render() {
     const key = r.board + pairs(hole);
     const draw = () => {
       if (!$('#rr-results') || r.board + pairs(hole) !== key) return;
-      if (cache.key !== key) cache = { key, val: calculate(hole, known(board())) };
-      show(table, board(), hole, cache.val);
+      if (cache.key === key) { show(table, board(), hole, cache.val); return; }
+      worker = new Worker('./poker.worker.js', { type: 'module' });
+      worker.onmessage = ({data}) => {
+        if (request !== job || !$('#rr-results')) return;
+        worker.terminate(); worker = null;
+        if (data.error) { $('#rr-results').textContent = data.error; return; }
+        cache = { key, val: data.result };
+        show(table, board(), hole, cache.val);
+      };
+      worker.onerror = () => {
+        if (request === job && $('#rr-results')) $('#rr-results').textContent = 'คำนวณไม่สำเร็จ กรุณาลองใหม่';
+      };
+      worker.postMessage({hole, board: known(board())});
     };
     if (cache.key === key) draw();
     else calcTask = setTimeout(draw, 20);
@@ -642,7 +664,7 @@ async function results() {
     const seen = new Set(board());
     for (const p of rows)
       for (const card of p.cards) {
-        if (card == null || seen.has(card))
+        if (!Number.isInteger(card) || card < 0 || card > 51 || seen.has(card))
           throw Error('พบไพ่ซ้ำหรือไพ่ไม่ครบ ตรวจไพ่กลางและไพ่ของผู้เล่นที่เลือก');
         seen.add(card);
       }
@@ -690,18 +712,14 @@ async function results() {
 function confirmAction(action, title, description, yes) {
   popup('confirm', topbar(title) + tiny(description) + btn(action, yes, 'rr-action'));
 }
-const patch = (data) => api.update(roomRef(path('rooms')), data);
-function timer(bb, minutes) {
-  return {
-    bb,
-    level: 1,
-    sec: minutes * 60,
-    running: true,
-    since: api.serverTimestamp(),
-    spent: 0,
-    base: 0,
-  };
-}
+const patch = async (data) => {
+  const version = r.version || 0;
+  const result = await api.runTransaction(roomRef(path('rooms')), current => {
+    if (!current || current.dealer !== uid || (current.version || 0) !== version) return;
+    return {...current, ...data, version: version + 1};
+  }, {applyLocally:false});
+  if (!result.committed) throw Error('ข้อมูลโต๊ะเปลี่ยนแล้ว กรุณาลองใหม่');
+};
 async function submit(formId) {
   switch (formId) {
     case 'create': {
@@ -709,8 +727,9 @@ async function submit(formId) {
       await api.set(roomRef('rooms/' + id), {
         dealer: uid,
         round: 1,
+        version: 0,
         board: blank,
-        ...timer(+$('#bb').value, +$('#minutes').value),
+        ...timer(+$('#bb').value, +$('#minutes').value, api.serverTimestamp()),
       });
       store('last', { id, title: 'Dealer', hand: 1 });
       go(id);
@@ -725,7 +744,7 @@ async function submit(formId) {
       return;
     }
     case 'config':
-      await patch(timer(+$('#bb').value, +$('#minutes').value));
+      await patch(timer(+$('#bb').value, +$('#minutes').value, api.serverTimestamp()));
       dismiss();
       return;
     case 'next': {
@@ -844,12 +863,7 @@ async function action(a) {
       );
       break;
     case 'nextHand':
-      await send({
-        [path('rooms') + '/round']: r.round + 1,
-        [path('rooms') + '/board']: blank,
-        [path('asks')]: null,
-        [path('pockets')]: null,
-      });
+      await patch({round: r.round + 1, board: blank});
       dismiss();
       break;
     case 'end':
