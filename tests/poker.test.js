@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {score,best,calculate,examples} from '../poker.js';
+const cards = s => s.split(' ').map(x => '23456789TJQKA'.indexOf(x[0])+13*'shcd'.indexOf(x[1]));
+test('all ten categories',()=> examples.forEach((c,i)=>assert.equal(Math.floor(score(c)/1048576),i)));
+test('wheel loses to six high',()=>assert.ok(score(cards('As 2h 3c 4d 5s')) < score(cards('2s 3h 4c 5d 6s'))));
+test('two triples',()=>assert.equal(best(cards('As Ah Ac Ks Kh Kc 2s')).cat,6));
+test('board plays and ties',()=>assert.equal(score(cards('As Ks Qs Js Ts 2h 3h')),score(cards('As Ks Qs Js Ts 4h 5h'))));
+test('invalid inputs',()=>{assert.throws(()=>calculate([0,0],[]));assert.throws(()=>calculate([0,52],[]));assert.throws(()=>calculate([0,1],[1]));});
+test('flop enumeration',()=>{const r=calculate(cards('As Kh'),cards('2s 3s 4s'));assert.equal(r.total,1081);assert.equal(r.count.reduce((a,b)=>a+b),r.total);});
+test('river enumeration',()=>assert.equal(calculate(cards('As Kh'),cards('2s 3s 4s 5s 6s')).total,1));
+test('three pairs kicker',()=>assert.ok(score(cards('As Ah Ks Kh Qs Qh 2s')) > score(cards('As Ah Ks Kh Js Jh 2s'))));
